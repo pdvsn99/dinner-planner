@@ -249,6 +249,7 @@
             <button type="button" class="btn btn-ghost btn-sm" data-rating="-1">👎 Don't suggest</button>
           </div>
           <div class="night-actions">
+            <button id="night-again" class="btn btn-outline night-act" hidden>🎲 Surprise me with another place</button>
             <button id="night-swap" class="btn btn-outline night-act">⇄ Something else</button>
             <button id="night-choose" class="btn btn-outline night-act">🔍 Choose a meal</button>
             <button id="night-treat" class="btn btn-outline night-act">🍕 Takeaway / eating out</button>
@@ -261,6 +262,20 @@
           <button id="choose-back" class="link-btn">‹ Back</button>
           <div id="choose-title" class="field-label">Choose a meal</div>
           <input id="choose-search" class="input" type="text" placeholder="Search meals…" autocomplete="off" />
+          <div id="place-tools" class="place-tools" hidden>
+            <select id="place-kind" class="input" aria-label="Kind of place">
+              <option value="">All kinds</option>
+              <option value="food">Food</option>
+              <option value="cafe">Cafes</option>
+              <option value="drink">Bars &amp; pubs</option>
+            </select>
+            <select id="place-city" class="input" aria-label="City">
+              <option value="">Both cities</option>
+              <option value="edinburgh">Edinburgh</option>
+              <option value="glasgow">Glasgow</option>
+            </select>
+            <button id="place-surprise" type="button" class="btn btn-outline">🎲 Surprise me</button>
+          </div>
           <div id="choose-list" class="choose-list"></div>
         </div>
       </div>
