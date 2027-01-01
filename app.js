@@ -51,7 +51,11 @@ const lc = (s) => String(s || "").trim().toLowerCase();
 function mealByName(name) { return MEALS.find((m) => m.name === name); }
 function mealById(id) { return MEALS.find((m) => m.id === id); }
 // The meal a planned night points at (by id; older rows only had the name).
-function mealOf(entry) { return entry && ((entry.meal_id && mealById(entry.meal_id)) || mealByName(entry.meal_name)); }
+function mealOf(entry) {
+  const place = placeMeal(entry);
+  if (place) return place;
+  return entry && ((entry.meal_id && mealById(entry.meal_id)) || mealByName(entry.meal_name));
+}
 function itemById(id) { return ITEMS.find((i) => i.id === id); }
 function itemByName(name) { const k = lc(name); return ITEMS.find((i) => lc(i.name) === k); }
 function sideById(id) { return SIDES.find((s) => s.id === id); }
@@ -69,6 +73,93 @@ function maybeSides(meal) {
 function sideShopping(name) {
   const side = sideByName(name);
   return side ? side.ingredients : [];
+}
+
+/* ---------- eating out places from Do Edinburgh ----------
+ * Read live from doedinburgh.com's public list (Edinburgh and Glasgow), the
+ * first time the eating out list is opened. They aren't copied into Meals: a
+ * planned place is saved as its name plus, in the entry's note, the link to
+ * its page, which is also how we know it came from there.                   */
+const PLACE_SITES = { edinburgh: "https://doedinburgh.com", glasgow: "https://doglasgow.com" };
+const PLACE_KINDS = { food: "food", "food-hall": "food", cafe: "cafe", drink: "drink" };
+const PLACE_PRICES = { budget: "£", mid: "££", premium: "£££", luxury: "££££" };
+const PLACE_TIMES = { Lunch: "13:00", Dinner: "19:00" }; // when a place must be open
+const PLACES_PAGE = 1000;
+let PLACES = null;       // null until loaded
+let _placesLoad = null;  // the load in progress, if any
+
+function placeMeal(entry) {
+  const url = entry && entry.note;
+  if (!url || !Object.values(PLACE_SITES).some((site) => url.startsWith(site + "/place/"))) return null;
+  return { name: entry.meal_name, location: "Eating Out", url };
+}
+function loadPlaces() {
+  if (PLACES) return Promise.resolve(PLACES);
+  if (!_placesLoad) _placesLoad = fetchPlaces().finally(() => { _placesLoad = null; });
+  return _placesLoad;
+}
+async function fetchPlaces() {
+  const params = new URLSearchParams({
+    select: "name,slug,city,neighbourhood,price_band,closed_on,verification_status,opening_mode," +
+      "listing_type:listing_types!inner(slug),category:place_categories(name)," +
+      "listing_opening_hours(day_of_week,opens_at,closes_at,is_closed,repeat_weeks,repeat_dates)," +
+      "listing_special_hours(special_date,opens_at,closes_at,is_closed)",
+    "listing_type.slug": `in.(${Object.keys(PLACE_KINDS).join(",")})`,
+    status: "eq.published",
+    order: "name,id",
+    limit: PLACES_PAGE,
+  });
+  const rows = [];
+  let page;
+  do {
+    params.set("offset", rows.length);
+    const res = await fetch(`${window.PLACES_URL}/rest/v1/listings?${params}`, { headers: { apikey: window.PLACES_KEY } });
+    if (!res.ok) throw new Error(`Do Edinburgh places: ${res.status}`);
+    page = await res.json();
+    rows.push(...page);
+  } while (page.length === PLACES_PAGE);
+  PLACES = rows
+    .filter((r) => PLACE_SITES[r.city] && r.verification_status !== "permanently_closed" && r.opening_mode === "usual"
+      && !(r.category && r.category.name === "Nightclub"))
+    .map((r) => ({
+      name: r.name,
+      location: "Eating Out",
+      url: `${PLACE_SITES[r.city]}/place/${r.slug}`,
+      city: r.city,
+      kind: PLACE_KINDS[r.listing_type.slug],
+      closedOn: r.closed_on,
+      hours: r.listing_opening_hours || [],
+      special: r.listing_special_hours || [],
+      about: [r.category && r.category.name, r.neighbourhood, r.city === "glasgow" ? "Glasgow" : null, PLACE_PRICES[r.price_band]]
+        .filter(Boolean).join(" · "),
+      search: [r.name, r.category && r.category.name, r.neighbourhood, r.city].filter(Boolean).join(" ").toLowerCase(),
+    }));
+  return PLACES;
+}
+// Is it open for this lunch or dinner? true, false, or null if we can't tell.
+function placeOpen(place, dayKey, slot) {
+  const date = dateForDay(dayKey), at = PLACE_TIMES[slot];
+  const special = place.special.filter((h) => h.special_date === isoDate(date));
+  const rows = special.length ? special : place.hours.filter((h) => h.day_of_week === date.getDay());
+  const open = rows.some((h) => {
+    if (h.is_closed || !h.opens_at || !h.closes_at) return false;
+    const from = h.opens_at.slice(0, 5), to = h.closes_at.slice(0, 5);
+    return from <= at && (at < to || to <= from); // closing "before" opening = past midnight
+  });
+  if (!special.length) {
+    if (!place.hours.length) return null;
+    // Open only some weeks: don't promise it.
+    if (open && rows.some((h) => h.repeat_weeks > 1 || (h.repeat_dates || []).length)) return null;
+  }
+  return open;
+}
+// Places matching the search box and the two filters, still trading that day.
+function matchingPlaces(query) {
+  const words = (query || "").toLowerCase().split(/\s+/).filter(Boolean);
+  const kind = $("place-kind").value, city = $("place-city").value;
+  const day = isoDate(dateForDay(nightDay));
+  return (PLACES || []).filter((p) => (!kind || p.kind === kind) && (!city || p.city === city)
+    && !(p.closedOn && p.closedOn <= day) && words.every((w) => p.search.includes(w)));
 }
 
 /* ---------- effort / difficulty ----------
@@ -284,7 +375,7 @@ function makeEntry(meal, source) {
     status: "planned",
     meal_name: meal.name,
     sides: alwaysSides(meal),
-    note: null,
+    note: meal.url || null, // the page for a Do Edinburgh place
     source: source || "manual",
     // Only home-cooked meals carry an effort cost; treats don't count.
     difficulty: meal.location === "Home" ? mealDifficulty(meal) : null,
@@ -515,7 +606,8 @@ async function loadPlan() {
 // `source` records whether it was auto-filled or chosen by a person. The
 // sides on the night are stored separately, in plan_entry_sides.
 function entryRow(dayKey, slot, entry) {
-  const meal = entry.meal_name ? mealByName(entry.meal_name) : null;
+  // A Do Edinburgh place isn't one of our meals, even if it shares a name.
+  const meal = entry.meal_name && !placeMeal(entry) ? mealByName(entry.meal_name) : null;
   return {
     user_id: USER_ID,
     household_id: HOUSEHOLD_ID,
@@ -662,15 +754,24 @@ async function clearSlot(dayKey, slot) {
 }
 
 // Mark a lunch or dinner as not cooking (or cooking after all). The meal that
-// was planned is kept underneath, so "cooking after all" brings it back.
+// was planned is kept underneath, so "cooking after all" brings it back. The
+// note on a "not cooking" entry is shown (here and on the portal), so a place's
+// link is taken off it and looked up again if it comes back.
 async function setNotCooking(dayKey, slot, isOut) {
   const e = plan.entries[ekey(dayKey, slot)];
   if (!isOut) {
     if (slot === "Dinner") await clearOldDayOut(dayKey);
-    if (e && e.meal_name) await saveEntry(dayKey, slot, { ...e, status: "planned" });
+    if (e && e.meal_name) {
+      let note = e.note;
+      if (!note && !e.meal_id && !mealByName(e.meal_name)) {
+        const places = await loadPlaces().catch((err) => { console.error(err); return []; });
+        note = (places.find((p) => p.name === e.meal_name) || {}).url || null;
+      }
+      await saveEntry(dayKey, slot, { ...e, note, status: "planned" });
+    }
     else if (e) await deleteEntry(dayKey, slot);
   } else {
-    await saveEntry(dayKey, slot, { ...(e || {}), status: "out", source: "manual" });
+    await saveEntry(dayKey, slot, { ...(e || {}), note: placeMeal(e) ? null : (e && e.note), status: "out", source: "manual" });
   }
   render();
 }
@@ -1045,6 +1146,7 @@ const byName = (a, b) => a.name.localeCompare(b.name);
 function openNight(dayKey, slot) {
   nightDay = dayKey;
   nightSlot = slot || "Dinner";
+  $("choose-search").value = "";
   showNightView();
   $("modal").hidden = false;
 }
@@ -1073,6 +1175,12 @@ function renderNight() {
   const always = alwaysSides(meal);
   $("night-comes").innerHTML = always.length && entry
     ? `Comes with <strong>${always.map(escapeHtml).join(" · ")}</strong>` : "";
+  const place = entry && placeMeal(entry);
+  if (place) {
+    $("night-comes").innerHTML = `<a href="${escapeHtml(place.url)}" target="_blank" rel="noopener">See it on ` +
+      `${place.url.startsWith(PLACE_SITES.glasgow) ? "Do Glasgow" : "Do Edinburgh"} ↗</a>`;
+  }
+  $("night-again").hidden = !place;
 
   // Extras: tick to add, tick again to take off. Saved straight away.
   const extras = maybeSides(meal);
@@ -1129,8 +1237,30 @@ function openChooser(mode) {
   $("choose-view").hidden = false;
   $("choose-title").textContent = mode === "treat" ? "Takeaway or eating out" : "Choose a meal";
   $("choose-search").value = "";
+  $("choose-search").placeholder = mode === "treat" ? "Search, e.g. pizza or Leith…" : "Search meals…";
+  $("place-tools").hidden = mode !== "treat";
+  const loading = mode === "treat" && !PLACES ? loadPlaces() : null;
   renderChooseList("");
   if (mode !== "treat") $("choose-search").focus();
+  if (loading) {
+    loading.catch((err) => console.error(err)).then(() => {
+      if (nightDay && chooseMode === "treat" && !$("choose-view").hidden) renderChooseList($("choose-search").value);
+    });
+  }
+}
+// Pick a random Do Edinburgh place that's open for this lunch or dinner,
+// keeping to whatever is in the search box and filters.
+async function surprisePlace() {
+  const day = nightDay, slot = nightSlot;
+  try { await loadPlaces(); } catch (err) { console.error(err); flash("Couldn't reach Do Edinburgh. Try again in a moment."); return; }
+  if (nightDay !== day || nightSlot !== slot) return; // the sheet was closed or moved on
+  const current = placeMeal(plan.entries[ekey(day, slot)]);
+  const places = matchingPlaces($("choose-search").value).filter((p) => !current || p.url !== current.url);
+  const open = places.filter((p) => placeOpen(p, day, slot) === true);
+  const pool = open.length ? open : places.filter((p) => placeOpen(p, day, slot) === null);
+  if (!pool.length) { flash("No other places match that are open then."); return; }
+  await setSlotMeal(day, slot, rand(pool));
+  if (nightDay === day && nightSlot === slot) showNightView();
 }
 function chooseGroups(query) {
   const q = (query || "").trim().toLowerCase();
@@ -1141,28 +1271,35 @@ function chooseGroups(query) {
   // Meals usually had at the other time are still there, at the bottom.
   const other = SLOTS.find((s) => s !== nightSlot);
   const rest = { label: `Usually for ${other.toLowerCase()}`, items: home.filter((m) => !mealFits(m, nightSlot)) };
-  return (chooseMode === "treat" ? [treats] : [fits, treats, rest]).filter((g) => g.items.length);
+  if (chooseMode === "treat") {
+    treats.label = "Your own places";
+    return [treats, { label: "From Do Edinburgh", items: matchingPlaces(query) }].filter((g) => g.items.length);
+  }
+  return [fits, treats, rest].filter((g) => g.items.length);
 }
 function renderChooseList(query) {
   const list = $("choose-list");
   list.innerHTML = "";
   const groups = chooseGroups(query);
-  if (!groups.length) { list.innerHTML = '<p class="muted empty-note">No meals match.</p>'; return; }
-  const current = (plan.entries[ekey(nightDay, nightSlot)] || {}).meal_name;
+  const treat = chooseMode === "treat";
+  if (!groups.length && !(treat && !PLACES)) { list.innerHTML = `<p class="muted empty-note">No ${treat ? "places" : "meals"} match.</p>`; return; }
+  const entry = plan.entries[ekey(nightDay, nightSlot)];
+  const current = (entry || {}).meal_name;
+  const currentUrl = (placeMeal(entry) || {}).url;
   groups.forEach((g) => {
-    if (chooseMode !== "treat") {
-      const head = document.createElement("div");
-      head.className = "combo-group";
-      head.textContent = g.label;
-      list.appendChild(head);
-    }
+    const head = document.createElement("div");
+    head.className = "combo-group";
+    head.textContent = g.label;
+    list.appendChild(head);
     g.items.forEach((m) => {
       const opt = document.createElement("button");
       opt.type = "button";
-      opt.className = "choose-option" + (m.name === current ? " is-current" : "");
+      opt.className = "choose-option" + (m.name === current && m.url === currentUrl ? " is-current" : "");
       const with_ = alwaysSides(m);
+      const about = m.url ? [m.about, placeOpen(m, nightDay, nightSlot) === false ? `closed for ${nightSlot.toLowerCase()}` : ""].filter(Boolean).join(" · ") : "";
       opt.innerHTML = `<span>${escapeHtml(m.name)}</span>` +
-        (with_.length ? `<span class="choose-sub">with ${escapeHtml(with_.join(" & "))}</span>` : "");
+        (with_.length ? `<span class="choose-sub">with ${escapeHtml(with_.join(" & "))}</span>` : "") +
+        (about ? `<span class="choose-sub">${escapeHtml(about)}</span>` : "");
       opt.addEventListener("click", async () => {
         await setSlotMeal(nightDay, nightSlot, m);
         showNightView();
@@ -1170,6 +1307,12 @@ function renderChooseList(query) {
       list.appendChild(opt);
     });
   });
+  if (treat && !PLACES) {
+    const note = document.createElement("p");
+    note.className = "muted empty-note";
+    note.textContent = _placesLoad ? "Loading places from Do Edinburgh…" : "Couldn't reach Do Edinburgh. Your own places still work.";
+    list.appendChild(note);
+  }
 }
 
 /* ============================================================
@@ -2078,6 +2221,9 @@ function wireUp() {
   });
   $("choose-back").addEventListener("click", showNightView);
   $("choose-search").addEventListener("input", (e) => renderChooseList(e.target.value));
+  ["place-kind", "place-city"].forEach((id) => $(id).addEventListener("change", () => renderChooseList($("choose-search").value)));
+  $("place-surprise").addEventListener("click", surprisePlace);
+  $("night-again").addEventListener("click", surprisePlace);
 
   $("btn-add-meal").addEventListener("click", () => openMealEditor(null));
   $("m-loc").addEventListener("change", syncHomeOnly);

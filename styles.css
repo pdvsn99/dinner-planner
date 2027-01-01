@@ -396,6 +396,9 @@ input[type="date"].input { color-scheme: dark; }
 .night-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 22px; }
 .night-act { width: 100%; justify-content: flex-start; padding: 0 16px; }
 #choose-view .field-label { margin-top: 12px; }
+.night-comes a { color: var(--accent); }
+.place-tools { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+.place-tools .btn { grid-column: 1 / -1; }
 .choose-list { display: flex; flex-direction: column; margin-top: 10px; max-height: 55vh; overflow-y: auto; }
 .choose-option {
   display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left;

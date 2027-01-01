@@ -12,6 +12,7 @@ cloud (Supabase), so they're there on every device you log in on.
 | ✨ **Suggest week** | Fills every lunch and dinner in the week, each with its usual sides. Lunches come from meals marked *Lunch* or *Both*, dinners from *Dinner* or *Both*. Suggestions favour ❤️ meals and anything that uses up food about to go off, and avoid what you've had lately, the same main two days running (or at lunch and dinner on one day), 👎 "don't suggest" meals and big cooks on Mon–Thu. It only refills meals you haven't touched. |
 | ⇄ **on a lunch or dinner** | Something else for that meal. |
 | **Tap a lunch or dinner** | See what it comes with and tick any extras; ❤️ / 👎 the meal; choose a specific meal, a takeaway or eating out; or mark it *not cooking* (lunch and dinner each have their own). |
+| **Takeaway / eating out** | Your own places first, then every food place, cafe, bar and pub on **doedinburgh.com** (Edinburgh and Glasgow), read live so new ones appear by themselves. Search by name, food or area, filter by kind or city, or tap 🎲 **Surprise me** for a random one that's open for that lunch or dinner. |
 | **Start week again** | Clears the whole week, including your own picks and nights off. |
 | ‹ › **week arrows** | Move between real calendar weeks. Past and future weeks are all saved. |
 | 🛒 **Shopping list** | Builds itself from the week, counting every ingredient and side, grouped by aisle. Things your Cupboard says you already have go in a "check the cupboard first" section. Ticks and extras are shared, so you both see the same list. Ignores days/meals marked out. |
@@ -26,7 +27,7 @@ cloud (Supabase), so they're there on every device you log in on.
 | File | What it's for |
 | --- | --- |
 | `index.html`, `styles.css`, `app.js` | The app itself. |
-| `config.js` | The two settings that connect the app to your database. Safe to be public. |
+| `config.js` | The settings that connect the app to your database, and to Do Edinburgh's public list of places. Safe to be public. |
 | `meals.js` | Your **starter meals**. Only used once, to fill a brand-new account. After that you edit meals in the app's Meals tab. |
 | `netlify.toml` | Tells Netlify there's nothing to build — just serve the files. |
 | `db/` | The database tables (and the one-off steps that moved the old data into them). |
